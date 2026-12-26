@@ -6,6 +6,8 @@
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src https://ekfgxbmurarugoglprlk.supabase.co">
+<meta property="og:title" content="모모벗 사진 보내기">
+<meta property="og:description" content="내가 찍은 사진을 내 컴퓨터의 모모벗으로 보내요">
 <title>모모벗 사진 보내기</title>
 <link rel="apple-touch-icon" href="icon.png">
 <link rel="icon" href="icon.png">
@@ -27,6 +29,13 @@
   #thumbs span { position: absolute; right: 4px; bottom: 4px; padding: 4px 10px; border-radius: 12px; background: rgba(40, 25, 20, .82); color: #fff; font-size: 18px; }
   #msg { font-weight: bold; min-height: 32px; }
   .tip { color: #6b574e; font-size: 18px; }
+  fieldset { margin: 14px 0; padding: 4px 14px; border: 2px solid #ecd9cf; border-radius: 18px; }
+  legend { padding: 0 8px; font-weight: bold; }
+  fieldset .agree { margin: 12px 0; }
+  .field { display: block; text-align: left; font-weight: bold; }
+  .field input { display: block; width: 100%; min-height: 64px; margin-top: 6px; padding: 12px 16px; border: 2px solid #9a837a; border-radius: 16px; font: inherit; font-size: 24px; }
+  .agree { display: flex; gap: 12px; align-items: flex-start; margin: 18px 0; text-align: left; }
+  .agree input { flex: 0 0 auto; width: 32px; height: 32px; margin: 2px 0 0; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -34,7 +43,18 @@
 <h1>🍑 모모벗 사진 보내기</h1>
 <div class="box">
   <p id="msg" role="status">잠시만요…</p>
+  <form id="joinForm" hidden>
+    <label class="field" id="nameField">내 이름<input type="text" id="name" maxlength="20" autocomplete="name" placeholder="모모벗에서 쓰는 이름"></label>
+    <label class="agree"><input type="checkbox" id="agree"><span>내가 보낸 사진을 <b>모모당 운영자도 볼 수 있다</b>는 것에 동의해요. 사진은 내 컴퓨터의 모모벗으로 가고, 운영자가 보는 작은 사진은 30일쯤 뒤에 지워요.</span></label>
+    <button type="submit" class="main" id="join">시작하기</button>
+  </form>
   <div id="work" hidden>
+    <p class="tip">보낸 사진은 <b>모모당 운영자도 볼 수 있어요.</b></p>
+    <fieldset>
+      <legend>어디에 쓸 사진인가요?</legend>
+      <label class="agree"><input type="radio" name="who" id="forMe" checked><span><b>내 사진</b><br>내 컴퓨터로 들어가 내 글에 쓰여요.</span></label>
+      <label class="agree"><input type="radio" name="who" id="forAll"><span><b>함께 쓰는 사진 (이름 없음)</b><br>사진이 없는 다른 회원의 글에 쓰여요. 사람 얼굴이 나온 사진은 넣지 마세요.</span></label>
+    </fieldset>
     <label class="pick main" id="pickLabel"><span id="pickText">사진 고르기</span><input type="file" id="pick" accept="image/*" multiple></label>
     <p class="tip" id="how"><b>여러 장 고르기</b><br>사진 한 장을 <b>길게 누른 뒤</b> 다른 사진도 눌러 보세요.<br>한 장씩만 골라지면, 고른 다음 <b>[사진 더 고르기]</b>를 또 누르면 돼요.</p>
     <div id="thumbs"></div>
@@ -52,15 +72,17 @@ const $ = (s) => document.querySelector(s);
 const say = (t) => { $('#msg').textContent = t; };
 // 열쇠는 주소의 # 뒤에 있어 웹 서버로 보내지지 않는다. 홈 화면에 추가해도 열리도록 주소에 그대로 둔다
 const fromUrl = location.hash.slice(1);
+const invite = /^i[0-9a-f]{64}$/.test(fromUrl) ? fromUrl.slice(1) : ''; // 카톡에 올리는 공용 링크
 let key = /^[0-9a-f]{64}$/.test(fromUrl) ? fromUrl : '';
 try { if (key) localStorage.setItem('key', key); else key = localStorage.getItem('key') ?? ''; } catch {}
-const WHY = { link: '연결이 끊겼어요. 컴퓨터의 모모벗에서 QR 코드를 다시 찍어 주세요.', full: '아직 컴퓨터가 받지 않은 사진이 많아요. 컴퓨터에서 모모벗을 켠 뒤 다시 보내 주세요.', busy: '지금 사진을 보내는 분이 많아요. 한두 시간 뒤에 다시 보내 주세요.' };
+const WHY = { link: '연결이 끊겼어요. 카톡으로 받은 링크를 다시 누르거나, 컴퓨터의 모모벗에서 QR 코드를 찍어 주세요.', invite: '이 링크는 이제 쓸 수 없어요. 운영자에게 새 링크를 물어봐 주세요.', full: '아직 컴퓨터가 받지 않은 사진이 많아요. 컴퓨터에서 모모벗을 켠 뒤 다시 보내 주세요.', busy: '지금 사진을 보내는 분이 많아요. 한두 시간 뒤에 다시 보내 주세요.' };
 class Stop extends Error {}
-async function post(body, takenOn) {
+async function post(body, takenOn, more = {}) {
   let r;
-  try { r = await fetch(SERVER, { method: 'POST', headers: { 'Content-Type': 'image/jpeg', 'x-phone-key': key, ...(takenOn ? { 'x-taken-on': takenOn } : {}) }, body }); } catch { throw new Stop('인터넷 연결을 확인하고 다시 눌러 주세요.'); }
+  try { r = await fetch(SERVER, { method: 'POST', headers: { 'Content-Type': 'image/jpeg', 'x-phone-key': key, ...(takenOn ? { 'x-taken-on': takenOn } : {}), ...more }, body }); } catch { throw new Stop('인터넷 연결을 확인하고 다시 눌러 주세요.'); }
   const { code } = await r.json().catch(() => ({}));
   if (WHY[code]) throw new Stop(WHY[code]);
+  if (code === 'agree') return code;
   if (!r.ok) throw new Error(code ?? 'server');
   return code;
 }
@@ -137,25 +159,55 @@ $('#pick').onchange = (e) => {
   if (all.length > MAX) say(`한 번에 ${MAX}장까지 돼요. 앞의 ${MAX}장만 골랐어요. 나머지는 보낸 뒤에 다시 골라 주세요.`);
 };
 $('#send').onclick = async () => {
-  const all = files, left = [];
+  const all = files, left = [], pool = $('#forAll').checked;
   let sent = 0, same = 0, stop = '';
   $('#send').disabled = $('#pick').disabled = true;
   const awake = await navigator.wakeLock?.request('screen').catch(() => null); // 보내는 동안 화면이 꺼지지 않게
   for (const [i, f] of all.entries()) {
     if (stop) { left.push(f); continue; }
     say(`보내고 있어요… (${i + 1}/${all.length}) 이 화면을 닫지 마세요.`);
-    try { if ((await post(await shrink(f), await takenOn(f))) === 'duplicate') same++; else sent++; } catch (e) { left.push(f); if (e instanceof Stop) stop = e.message; }
+    try { const big = await shrink(f), mini = await shrink(f, 480, 0.6); // 작은 사진은 운영자가 보는 것
+      if ((await post(new Blob([big, mini]), await takenOn(f), { 'x-preview': String(mini.size), ...(pool ? { 'x-pool': '1' } : {}) })) === 'duplicate') same++; else sent++; } catch (e) { left.push(f); if (e instanceof Stop) stop = e.message; }
   }
   awake?.release().catch(() => {});
   files = left; draw();
   $('#send').disabled = $('#pick').disabled = false;
-  say([sent && `${sent}장을 보냈어요! 컴퓨터의 모모벗이 켜져 있으면 저절로 받아요.`, same && `${same}장은 전에 보낸 사진이에요.`, stop || (left.length && `${left.length}장은 보내지 못했어요. 다시 눌러 주세요.`)].filter(Boolean).join(' '));
+  say([sent && `${sent}장을 보냈어요! ${pool ? '사진이 없는 회원의 글에 쓰여요.' : state === 'wait' ? '운영자가 확인하면 내 컴퓨터로 들어가요.' : '컴퓨터의 모모벗이 켜져 있으면 저절로 받아요.'}`, same && `${same}장은 전에 보낸 사진이에요.`, stop || (left.length && `${left.length}장은 보내지 못했어요. 다시 눌러 주세요.`)].filter(Boolean).join(' '));
 };
+// 연결 상태를 보고 알맞은 화면을 보여 준다: ok(내 PC로 감) wait(운영자가 회원을 골라 주면 감) agree(동의 전)
+let state = '';
+function open(code) {
+  state = code;
+  $('#joinForm').hidden = code !== 'agree';
+  $('#nameField').hidden = code === 'agree';
+  $('#work').hidden = $('#home').hidden = code === 'agree';
+  say(code === 'agree' ? '처음 한 번만 동의해 주세요.' : code === 'wait' ? '사진을 골라 보내 주세요. 운영자가 누구인지 확인하면 내 컴퓨터로 들어가요.' : '내 컴퓨터의 모모벗과 연결됐어요. 사진을 골라 주세요.');
+}
+$('#joinForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const name = $('#name').value.trim(), old = key, joining = state !== 'agree';
+  if (joining && !name) return say('이름을 적어 주세요.');
+  if (!$('#agree').checked) return say('아래 네모를 눌러 동의해 주세요.');
+  $('#join').disabled = true;
+  try {
+    if (joining) key = [...crypto.getRandomValues(new Uint8Array(32))].map((x) => x.toString(16).padStart(2, '0')).join('');
+    const code = await post(null, '', joining ? { 'x-invite': invite, 'x-name': encodeURIComponent(name) } : { 'x-agree': '1' });
+    try { localStorage.setItem('key', key); } catch {}
+    history.replaceState(null, '', '#' + key); // 홈 화면에 추가해도 이 휴대폰으로 알아보게
+    open(code);
+  } catch (x) { key = old; say(x instanceof Stop ? x.message : '잠시 후 다시 눌러 주세요.'); }
+  $('#join').disabled = false;
+};
+window.onhashchange = () => location.reload();
 (async () => {
-  if (!key) return say('컴퓨터의 모모벗에서 [사진함] → [휴대폰에서 보내기]를 누르고 QR 코드를 찍어 주세요.');
-  try { await post(null); } catch (e) { say(e instanceof Stop ? e.message : '잠시 후 다시 열어 주세요.'); if (e.message === WHY.link) return; }
-  $('#work').hidden = $('#home').hidden = false;
-  if ($('#msg').textContent === '잠시만요…') say('컴퓨터의 모모벗과 연결됐어요.');
+  if (key) {
+    try { return open(await post(null)); } catch (e) {
+      if (e.message !== WHY.link || !invite) return say(e instanceof Stop ? e.message : '잠시 후 다시 열어 주세요.');
+    }
+  }
+  if (!invite) return say('카톡으로 받은 링크를 누르거나, 컴퓨터의 모모벗에서 QR 코드를 찍어 주세요.');
+  $('#joinForm').hidden = false;
+  say('처음 한 번만 이름을 적어 주세요.');
 })();
 </script>
 </body>
