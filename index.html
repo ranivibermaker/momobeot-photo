@@ -34,7 +34,8 @@
 <div class="box">
   <p id="msg" role="status">잠시만요…</p>
   <div id="work" hidden>
-    <label class="pick main" id="pickLabel">사진 고르기<input type="file" id="pick" accept="image/*" multiple></label>
+    <label class="pick main" id="pickLabel"><span id="pickText">사진 고르기</span><input type="file" id="pick" accept="image/*" multiple></label>
+    <p class="tip" id="how"><b>여러 장 고르기</b><br>사진 한 장을 <b>길게 누른 뒤</b> 다른 사진도 눌러 보세요.<br>한 장씩만 골라지면, 고른 다음 <b>[사진 더 고르기]</b>를 또 누르면 돼요.</p>
     <div id="thumbs"></div>
     <button type="button" class="main" id="send" hidden></button>
     <p class="tip">내가 직접 찍은 음식, 산책길, 풍경 사진이 좋아요.<br>사람 얼굴, 약, 처방전, 신분증이 나온 사진은 빼 주세요.</p>
@@ -108,9 +109,10 @@ function draw() {
     return b;
   }));
   $('#send').hidden = !files.length;
+  $('#pickText').textContent = files.length ? '사진 더 고르기' : '사진 고르기';
   $('#send').textContent = `${files.length}장 보내기`;
 }
-$('#pick').onchange = (e) => { files = [...files, ...e.target.files].slice(0, 30); e.target.value = ''; draw(); say(files.length ? '보낼 사진이 맞는지 봐 주세요. 한 번에 30장까지 돼요.' : ''); };
+$('#pick').onchange = (e) => { files = [...files, ...e.target.files].slice(0, 30); e.target.value = ''; draw(); say(files.length ? `${files.length}장을 골랐어요. 더 고르거나 [보내기]를 눌러 주세요. 30장까지 돼요.` : ''); };
 $('#send').onclick = async () => {
   const all = files, left = [];
   let sent = 0, same = 0, stop = '';
