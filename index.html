@@ -22,6 +22,7 @@
   button:disabled { opacity: .5; }
   #thumbs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
   #thumbs button { position: relative; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 14px; overflow: hidden; aspect-ratio: 1; background: #f5e9e3; }
+  #thumbs img:not([src]) { visibility: hidden; }
   #thumbs img { width: 100%; height: 100%; object-fit: cover; }
   #thumbs span { position: absolute; right: 4px; bottom: 4px; padding: 4px 10px; border-radius: 12px; background: rgba(40, 25, 20, .82); color: #fff; font-size: 18px; }
   #msg { font-weight: bold; min-height: 32px; }
@@ -53,7 +54,7 @@ const say = (t) => { $('#msg').textContent = t; };
 const fromUrl = location.hash.slice(1);
 let key = /^[0-9a-f]{64}$/.test(fromUrl) ? fromUrl : '';
 try { if (key) localStorage.setItem('key', key); else key = localStorage.getItem('key') ?? ''; } catch {}
-const WHY = { link: '연결이 끊겼어요. 컴퓨터의 모모벗에서 QR 코드를 다시 찍어 주세요.', full: '아직 컴퓨터가 받지 않은 사진이 많아요. 컴퓨터에서 모모벗을 켠 뒤 다시 보내 주세요.' };
+const WHY = { link: '연결이 끊겼어요. 컴퓨터의 모모벗에서 QR 코드를 다시 찍어 주세요.', full: '아직 컴퓨터가 받지 않은 사진이 많아요. 컴퓨터에서 모모벗을 켠 뒤 다시 보내 주세요.', busy: '지금 사진을 보내는 분이 많아요. 한두 시간 뒤에 다시 보내 주세요.' };
 class Stop extends Error {}
 async function post(body, takenOn) {
   let r;
@@ -82,46 +83,70 @@ async function takenOn(file) {
   return '';
 }
 // 크기를 줄여 새 JPG로 만든다. 찍은 장소 같은 숨은 정보는 이때 모두 사라진다
-async function shrink(file) {
+async function shrink(file, max = 1600, quality = 0.75) {
   const url = URL.createObjectURL(file);
   try {
     const img = new Image();
     img.src = url;
     await img.decode();
-    const k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight)), c = document.createElement('canvas');
+    const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight)), c = document.createElement('canvas');
     c.width = Math.max(1, Math.round(img.naturalWidth * k)); c.height = Math.max(1, Math.round(img.naturalHeight * k));
     const g = c.getContext('2d');
     g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
     g.drawImage(img, 0, 0, c.width, c.height);
-    const out = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.85));
+    const out = await new Promise((r) => c.toBlob(r, 'image/jpeg', quality));
     if (!out) throw new Error('사진');
     return out;
   } finally { URL.revokeObjectURL(url); }
 }
+const MAX = 100;
 let files = [];
+// 미리보기는 한 장씩 작게 만든다. 큰 사진 100장을 한꺼번에 펼치면 휴대폰이 버거워한다
+const small = new Map();
+let making = false;
+async function preview() {
+  if (making) return;
+  making = true;
+  for (let f; (f = files.find((x) => !small.has(x)));) {
+    small.set(f, '');
+    try { small.set(f, URL.createObjectURL(await shrink(f, 240, 0.7))); } catch {} // 볼 수 없는 사진은 빈칸으로 둔다
+    const i = [...document.querySelectorAll('#thumbs img')].find((x) => x.file === f);
+    if (i && small.get(f)) i.src = small.get(f);
+  }
+  making = false;
+}
+const picked = () => say(files.length ? `${files.length}장을 골랐어요. 더 고르거나 [보내기]를 눌러 주세요. 한 번에 ${MAX}장까지 돼요.` : '사진을 골라 주세요.');
 function draw() {
   $('#thumbs').replaceChildren(...files.map((f) => {
     const b = document.createElement('button'), i = document.createElement('img'), s = document.createElement('span');
     b.type = 'button'; b.setAttribute('aria-label', '이 사진 빼기'); s.textContent = '빼기';
-    i.src = URL.createObjectURL(f); i.alt = ''; i.onload = () => URL.revokeObjectURL(i.src);
-    b.onclick = () => { files = files.filter((x) => x !== f); draw(); };
+    i.file = f; i.alt = ''; if (small.get(f)) i.src = small.get(f);
+    b.onclick = () => { if ($('#send').disabled) return; files = files.filter((x) => x !== f); draw(); picked(); };
     b.append(i, s);
     return b;
   }));
   $('#send').hidden = !files.length;
   $('#pickText').textContent = files.length ? '사진 더 고르기' : '사진 고르기';
   $('#send').textContent = `${files.length}장 보내기`;
+  for (const [f, u] of small) if (!files.includes(f)) { if (u) URL.revokeObjectURL(u); small.delete(f); }
+  preview();
 }
-$('#pick').onchange = (e) => { files = [...files, ...e.target.files].slice(0, 30); e.target.value = ''; draw(); say(files.length ? `${files.length}장을 골랐어요. 더 고르거나 [보내기]를 눌러 주세요. 30장까지 돼요.` : ''); };
+$('#pick').onchange = (e) => {
+  const all = [...files, ...e.target.files];
+  files = all.slice(0, MAX); e.target.value = ''; draw(); picked();
+  if (all.length > MAX) say(`한 번에 ${MAX}장까지 돼요. 앞의 ${MAX}장만 골랐어요. 나머지는 보낸 뒤에 다시 골라 주세요.`);
+};
 $('#send').onclick = async () => {
   const all = files, left = [];
   let sent = 0, same = 0, stop = '';
   $('#send').disabled = $('#pick').disabled = true;
+  const awake = await navigator.wakeLock?.request('screen').catch(() => null); // 보내는 동안 화면이 꺼지지 않게
   for (const [i, f] of all.entries()) {
     if (stop) { left.push(f); continue; }
     say(`보내고 있어요… (${i + 1}/${all.length}) 이 화면을 닫지 마세요.`);
     try { if ((await post(await shrink(f), await takenOn(f))) === 'duplicate') same++; else sent++; } catch (e) { left.push(f); if (e instanceof Stop) stop = e.message; }
   }
+  awake?.release().catch(() => {});
   files = left; draw();
   $('#send').disabled = $('#pick').disabled = false;
   say([sent && `${sent}장을 보냈어요! 컴퓨터의 모모벗이 켜져 있으면 저절로 받아요.`, same && `${same}장은 전에 보낸 사진이에요.`, stop || (left.length && `${left.length}장은 보내지 못했어요. 다시 눌러 주세요.`)].filter(Boolean).join(' '));
