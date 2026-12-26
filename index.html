@@ -45,21 +45,23 @@
   <p id="msg" role="status">잠시만요…</p>
   <form id="joinForm" hidden>
     <label class="field" id="nameField">내 이름<input type="text" id="name" maxlength="20" autocomplete="name" placeholder="모모벗에서 쓰는 이름"></label>
+    <p class="tip">이름을 적으면 내 컴퓨터로 들어가요. 안 적으면 다른 회원의 글에 쓰일 수 있어요.</p>
     <label class="agree"><input type="checkbox" id="agree"><span>내가 보낸 사진을 <b>모모당 운영자도 볼 수 있다</b>는 것에 동의해요. 사진은 내 컴퓨터의 모모벗으로 가고, 운영자가 보는 작은 사진은 30일쯤 뒤에 지워요.</span></label>
     <button type="submit" class="main" id="join">시작하기</button>
   </form>
   <div id="work" hidden>
     <p class="tip">보낸 사진은 <b>모모당 운영자도 볼 수 있어요.</b></p>
-    <fieldset>
+    <fieldset id="which" hidden>
       <legend>어디에 쓸 사진인가요?</legend>
       <label class="agree"><input type="radio" name="who" id="forMe" checked><span><b>내 사진</b><br>내 컴퓨터로 들어가 내 글에 쓰여요.</span></label>
-      <label class="agree"><input type="radio" name="who" id="forAll"><span><b>함께 쓰는 사진 (이름 없음)</b><br>사진이 없는 다른 회원의 글에 쓰여요. 사람 얼굴이 나온 사진은 넣지 마세요.</span></label>
+      <label class="agree"><input type="radio" name="who" id="forAll"><span><b>미분류 사진 (이름 없음)</b><br>사진이 없는 회원의 글에 쓰여요.</span></label>
     </fieldset>
+    <button type="button" id="addName" hidden>내 이름 적기</button>
     <label class="pick main" id="pickLabel"><span id="pickText">사진 고르기</span><input type="file" id="pick" accept="image/*" multiple></label>
     <p class="tip" id="how"><b>여러 장 고르기</b><br>사진 한 장을 <b>길게 누른 뒤</b> 다른 사진도 눌러 보세요.<br>한 장씩만 골라지면, 고른 다음 <b>[사진 더 고르기]</b>를 또 누르면 돼요.</p>
     <div id="thumbs"></div>
     <button type="button" class="main" id="send" hidden></button>
-    <p class="tip">내가 직접 찍은 음식, 산책길, 풍경 사진이 좋아요.<br>사람 얼굴, 약, 처방전, 신분증이 나온 사진은 빼 주세요.</p>
+    <p class="tip">내가 직접 찍은 음식, 산책길, 풍경 사진이 좋아요.<br>사람 얼굴은 글에 쓸 때 저절로 모자이크해요.<br>약, 처방전, 신분증이 나온 사진은 빼 주세요.</p>
   </div>
 </div>
 <div class="box" id="home" hidden>
@@ -159,7 +161,7 @@ $('#pick').onchange = (e) => {
   if (all.length > MAX) say(`한 번에 ${MAX}장까지 돼요. 앞의 ${MAX}장만 골랐어요. 나머지는 보낸 뒤에 다시 골라 주세요.`);
 };
 $('#send').onclick = async () => {
-  const all = files, left = [], pool = $('#forAll').checked;
+  const all = files, left = [], pool = state === 'none' || (state === 'boss' && $('#forAll').checked);
   let sent = 0, same = 0, stop = '';
   $('#send').disabled = $('#pick').disabled = true;
   const awake = await navigator.wakeLock?.request('screen').catch(() => null); // 보내는 동안 화면이 꺼지지 않게
@@ -167,30 +169,33 @@ $('#send').onclick = async () => {
     if (stop) { left.push(f); continue; }
     say(`보내고 있어요… (${i + 1}/${all.length}) 이 화면을 닫지 마세요.`);
     try { const big = await shrink(f), mini = await shrink(f, 480, 0.6); // 작은 사진은 운영자가 보는 것
-      if ((await post(new Blob([big, mini]), await takenOn(f), { 'x-preview': String(mini.size), ...(pool ? { 'x-pool': '1' } : {}) })) === 'duplicate') same++; else sent++; } catch (e) { left.push(f); if (e instanceof Stop) stop = e.message; }
+      const got = await post(new Blob([big, mini]), await takenOn(f), { 'x-preview': String(mini.size), ...(pool ? { 'x-pool': '1' } : {}) });
+      if (got === 'duplicate') same++; else if (got === 'sent') sent++; else throw new Error(got); } catch (e) { left.push(f); if (e instanceof Stop) stop = e.message; }
   }
   awake?.release().catch(() => {});
   files = left; draw();
   $('#send').disabled = $('#pick').disabled = false;
-  say([sent && `${sent}장을 보냈어요! ${pool ? '사진이 없는 회원의 글에 쓰여요.' : state === 'wait' ? '운영자가 확인하면 내 컴퓨터로 들어가요.' : '컴퓨터의 모모벗이 켜져 있으면 저절로 받아요.'}`, same && `${same}장은 전에 보낸 사진이에요.`, stop || (left.length && `${left.length}장은 보내지 못했어요. 다시 눌러 주세요.`)].filter(Boolean).join(' '));
+  say([sent && `${sent}장을 보냈어요! ${pool ? '미분류 사진으로 모았어요.' : state === 'wait' ? '운영자가 확인하면 내 컴퓨터로 들어가요.' : '컴퓨터의 모모벗이 켜져 있으면 저절로 받아요.'}`, same && `${same}장은 전에 보낸 사진이에요.`, stop || (left.length && `${left.length}장은 보내지 못했어요. 다시 눌러 주세요.`)].filter(Boolean).join(' '));
 };
-// 연결 상태를 보고 알맞은 화면을 보여 준다: ok(내 PC로 감) wait(운영자가 회원을 골라 주면 감) agree(동의 전)
+// 연결 상태를 보고 알맞은 화면을 보여 준다: ok(내 PC로 감) boss(운영자: 미분류도 고를 수 있음) none(이름 없음: 미분류) wait(운영자가 회원을 골라 주면 감) agree(동의 전)
 let state = '';
 function open(code) {
   state = code;
+  $('#which').hidden = code !== 'boss'; // 고르는 칸은 운영자의 휴대폰에만 보인다
+  $('#addName').hidden = code !== 'none';
   $('#joinForm').hidden = code !== 'agree';
   $('#nameField').hidden = code === 'agree';
   $('#work').hidden = $('#home').hidden = code === 'agree';
-  say(code === 'agree' ? '처음 한 번만 동의해 주세요.' : code === 'wait' ? '사진을 골라 보내 주세요. 운영자가 누구인지 확인하면 내 컴퓨터로 들어가요.' : '내 컴퓨터의 모모벗과 연결됐어요. 사진을 골라 주세요.');
+  say(code === 'agree' ? '처음 한 번만 동의해 주세요.' : code === 'none' ? '사진을 골라 보내 주세요. 이름을 적으면 내 컴퓨터로 들어가요.' : code === 'wait' ? '사진을 골라 보내 주세요. 운영자가 누구인지 확인하면 내 컴퓨터로 들어가요.' : '내 컴퓨터의 모모벗과 연결됐어요. 사진을 골라 주세요.');
 }
 $('#joinForm').onsubmit = async (e) => {
   e.preventDefault();
   const name = $('#name').value.trim(), old = key, joining = state !== 'agree';
-  if (joining && !name) return say('이름을 적어 주세요.');
+  if (state === 'none' && !name) return say('이름을 적어 주세요.');
   if (!$('#agree').checked) return say('아래 네모를 눌러 동의해 주세요.');
   $('#join').disabled = true;
   try {
-    if (joining) key = [...crypto.getRandomValues(new Uint8Array(32))].map((x) => x.toString(16).padStart(2, '0')).join('');
+    if (joining && state !== 'none') key = [...crypto.getRandomValues(new Uint8Array(32))].map((x) => x.toString(16).padStart(2, '0')).join('');
     const code = await post(null, '', joining ? { 'x-invite': invite, 'x-name': encodeURIComponent(name) } : { 'x-agree': '1' });
     try { localStorage.setItem('key', key); } catch {}
     history.replaceState(null, '', '#' + key); // 홈 화면에 추가해도 이 휴대폰으로 알아보게
@@ -198,6 +203,7 @@ $('#joinForm').onsubmit = async (e) => {
   } catch (x) { key = old; say(x instanceof Stop ? x.message : '잠시 후 다시 눌러 주세요.'); }
   $('#join').disabled = false;
 };
+$('#addName').onclick = () => { $('#work').hidden = $('#home').hidden = true; $('#joinForm').hidden = false; say('모모벗에서 쓰는 이름을 적어 주세요.'); };
 window.onhashchange = () => location.reload();
 (async () => {
   if (key) {
