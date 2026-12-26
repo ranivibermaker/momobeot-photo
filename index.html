@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src https://ekfgxbmurarugoglprlk.supabase.co">
+<title>모모벗 사진 보내기</title>
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" href="icon.png">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; padding: 28px 20px 48px; background: linear-gradient(135deg, #fdf0e6, #fff9f0 50%, #f9eef0); color: #3b2f2a; font: 20px/1.6 system-ui, sans-serif; text-align: center; word-break: keep-all; }
+  h1 { margin: 0 0 6px; color: #9a4c34; font-size: 30px; }
+  p { margin: 10px 0; }
+  .box { max-width: 520px; margin: 18px auto; padding: 22px 18px; border-radius: 26px; background: #fff; box-shadow: 0 8px 28px rgba(120, 70, 40, .12); }
+  button, .pick { display: block; width: 100%; min-height: 72px; margin: 12px 0; padding: 18px; border: 2px solid #9a4c34; border-radius: 20px; background: #fff; color: #9a4c34; font-family: inherit; font-size: 24px; font-weight: bold; line-height: 1.4; cursor: pointer; }
+  .main { background: linear-gradient(135deg, #9a4c34, #b26641); color: #fff; }
+  .pick input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  .pick:focus-within { outline: 4px solid #f0b48f; }
+  button:disabled { opacity: .5; }
+  #thumbs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  #thumbs button { position: relative; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 14px; overflow: hidden; aspect-ratio: 1; background: #f5e9e3; }
+  #thumbs img { width: 100%; height: 100%; object-fit: cover; }
+  #thumbs span { position: absolute; right: 4px; bottom: 4px; padding: 4px 10px; border-radius: 12px; background: rgba(40, 25, 20, .82); color: #fff; font-size: 18px; }
+  #msg { font-weight: bold; min-height: 32px; }
+  .tip { color: #6b574e; font-size: 18px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<h1>🍑 모모벗 사진 보내기</h1>
+<div class="box">
+  <p id="msg" role="status">잠시만요…</p>
+  <div id="work" hidden>
+    <label class="pick main" id="pickLabel">사진 고르기<input type="file" id="pick" accept="image/*" multiple></label>
+    <div id="thumbs"></div>
+    <button type="button" class="main" id="send" hidden></button>
+    <p class="tip">내가 직접 찍은 음식, 산책길, 풍경 사진이 좋아요.<br>사람 얼굴, 약, 처방전, 신분증이 나온 사진은 빼 주세요.</p>
+  </div>
+</div>
+<div class="box" id="home" hidden>
+  <p><b>다음부터 쉽게 열려면</b></p>
+  <p class="tip">아이폰: 아래쪽 <b>공유</b> 단추 → <b>홈 화면에 추가</b><br>갤럭시: 메뉴(점 세 개나 줄 세 개) → <b>홈 화면에 추가</b></p>
+</div>
+<script>
+const SERVER = 'https://ekfgxbmurarugoglprlk.supabase.co/functions/v1/phone';
+const $ = (s) => document.querySelector(s);
+const say = (t) => { $('#msg').textContent = t; };
+// 열쇠는 주소의 # 뒤에 있어 웹 서버로 보내지지 않는다. 홈 화면에 추가해도 열리도록 주소에 그대로 둔다
+const fromUrl = location.hash.slice(1);
+let key = /^[0-9a-f]{64}$/.test(fromUrl) ? fromUrl : '';
+try { if (key) localStorage.setItem('key', key); else key = localStorage.getItem('key') ?? ''; } catch {}
+const WHY = { link: '연결이 끊겼어요. 컴퓨터의 모모벗에서 QR 코드를 다시 찍어 주세요.', full: '아직 컴퓨터가 받지 않은 사진이 많아요. 컴퓨터에서 모모벗을 켠 뒤 다시 보내 주세요.' };
+class Stop extends Error {}
+async function post(body, takenOn) {
+  let r;
+  try { r = await fetch(SERVER, { method: 'POST', headers: { 'Content-Type': 'image/jpeg', 'x-phone-key': key, ...(takenOn ? { 'x-taken-on': takenOn } : {}) }, body }); } catch { throw new Stop('인터넷 연결을 확인하고 다시 눌러 주세요.'); }
+  const { code } = await r.json().catch(() => ({}));
+  if (WHY[code]) throw new Stop(WHY[code]);
+  if (!r.ok) throw new Error(code ?? 'server');
+  return code;
+}
+// 사진 속 기록에서 찍은 날짜만 읽는다. 없으면 빈 글자
+async function takenOn(file) {
+  try {
+    const v = new DataView(await file.slice(0, 262144).arrayBuffer());
+    if (v.getUint16(0) !== 0xffd8) return '';
+    for (let at = 2; at + 10 < v.byteLength && v.getUint8(at) === 0xff; at += 2 + v.getUint16(at + 2)) {
+      if (v.getUint16(at) !== 0xffe1 || v.getUint32(at + 4) !== 0x45786966) continue;
+      const base = at + 10, le = v.getUint16(base) === 0x4949;
+      const u16 = (o) => v.getUint16(base + o, le), u32 = (o) => v.getUint32(base + o, le);
+      const find = (dir, tag) => { for (let i = 0, n = u16(dir); i < n; i++) { const e = dir + 2 + i * 12; if (u16(e) === tag) return u32(e + 8); } return 0; };
+      const sub = find(u32(4), 0x8769), date = sub && find(sub, 0x9003);
+      if (!date) return '';
+      const s = Array.from({ length: 10 }, (_, i) => String.fromCharCode(v.getUint8(base + date + i))).join('');
+      return /^20\d\d:\d\d:\d\d$/.test(s) ? s.replaceAll(':', '-') : '';
+    }
+  } catch {}
+  return '';
+}
+// 크기를 줄여 새 JPG로 만든다. 찍은 장소 같은 숨은 정보는 이때 모두 사라진다
+async function shrink(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight)), c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(img.naturalWidth * k)); c.height = Math.max(1, Math.round(img.naturalHeight * k));
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(img, 0, 0, c.width, c.height);
+    const out = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.85));
+    if (!out) throw new Error('사진');
+    return out;
+  } finally { URL.revokeObjectURL(url); }
+}
+let files = [];
+function draw() {
+  $('#thumbs').replaceChildren(...files.map((f) => {
+    const b = document.createElement('button'), i = document.createElement('img'), s = document.createElement('span');
+    b.type = 'button'; b.setAttribute('aria-label', '이 사진 빼기'); s.textContent = '빼기';
+    i.src = URL.createObjectURL(f); i.alt = ''; i.onload = () => URL.revokeObjectURL(i.src);
+    b.onclick = () => { files = files.filter((x) => x !== f); draw(); };
+    b.append(i, s);
+    return b;
+  }));
+  $('#send').hidden = !files.length;
+  $('#send').textContent = `${files.length}장 보내기`;
+}
+$('#pick').onchange = (e) => { files = [...files, ...e.target.files].slice(0, 30); e.target.value = ''; draw(); say(files.length ? '보낼 사진이 맞는지 봐 주세요. 한 번에 30장까지 돼요.' : ''); };
+$('#send').onclick = async () => {
+  const all = files, left = [];
+  let sent = 0, same = 0, stop = '';
+  $('#send').disabled = $('#pick').disabled = true;
+  for (const [i, f] of all.entries()) {
+    if (stop) { left.push(f); continue; }
+    say(`보내고 있어요… (${i + 1}/${all.length}) 이 화면을 닫지 마세요.`);
+    try { if ((await post(await shrink(f), await takenOn(f))) === 'duplicate') same++; else sent++; } catch (e) { left.push(f); if (e instanceof Stop) stop = e.message; }
+  }
+  files = left; draw();
+  $('#send').disabled = $('#pick').disabled = false;
+  say([sent && `${sent}장을 보냈어요! 컴퓨터의 모모벗이 켜져 있으면 저절로 받아요.`, same && `${same}장은 전에 보낸 사진이에요.`, stop || (left.length && `${left.length}장은 보내지 못했어요. 다시 눌러 주세요.`)].filter(Boolean).join(' '));
+};
+(async () => {
+  if (!key) return say('컴퓨터의 모모벗에서 [사진함] → [휴대폰에서 보내기]를 누르고 QR 코드를 찍어 주세요.');
+  try { await post(null); } catch (e) { say(e instanceof Stop ? e.message : '잠시 후 다시 열어 주세요.'); if (e.message === WHY.link) return; }
+  $('#work').hidden = $('#home').hidden = false;
+  if ($('#msg').textContent === '잠시만요…') say('컴퓨터의 모모벗과 연결됐어요.');
+})();
+</script>
+</body>
+</html>
